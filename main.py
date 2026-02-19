@@ -306,6 +306,7 @@ def main():
             command=raise_current_canvas,
         )
         rb.pack(side=tk.LEFT, padx=(0, 6))
+        rb.bind("<Double-1>", lambda e, idx=idx: rename_canvas_at_index(idx))
         selector_radiobuttons.append(rb)
         update_selector_scroll_region()
         apply_canvas_size()
@@ -359,8 +360,7 @@ def main():
         raise_current_canvas()
         update_selector_scroll_region()
 
-    def rename_current_canvas():
-        i = current_canvas_var.get()
+    def rename_canvas_at_index(i: int):
         if i < 0 or i >= len(canvases):
             return
         data = canvases[i]
@@ -403,6 +403,7 @@ def main():
             command=raise_current_canvas,
         )
         rb.pack(side=tk.LEFT, padx=(0, 6))
+        rb.bind("<Double-1>", lambda e, idx=idx: rename_canvas_at_index(idx))
         selector_radiobuttons.append(rb)
         c = data["canvas"]
         for seg in loaded.get("lines_drawn", []):
@@ -494,9 +495,6 @@ def main():
     ttk.Button(selector_frame, text="+", width=3, command=add_canvas).pack(
         side=tk.LEFT, padx=(8, 0)
     )
-    ttk.Button(
-        selector_frame, text="Rename", command=rename_current_canvas
-    ).pack(side=tk.LEFT, padx=(4, 0))
     ttk.Button(
         selector_frame, text="Delete canvas", command=delete_current_canvas
     ).pack(side=tk.LEFT, padx=(4, 0))
