@@ -3,9 +3,10 @@ Sketch application: blank canvas, click-and-drag to draw lines.
 Window is maximized. Only the canvas is shown. Each line is stored.
 """
 
+import json
 import random
 import tkinter as tk
-from tkinter import ttk, colorchooser, messagebox
+from tkinter import ttk, colorchooser, messagebox, simpledialog, filedialog
 
 
 # --- Line appearance (change these to adjust drawing) ---
@@ -27,6 +28,14 @@ def main():
 
     # Maximize window
     root.state("zoomed")
+
+    # Menu bar
+    menubar = tk.Menu(root)
+    root.config(menu=menubar)
+    file_menu = tk.Menu(menubar, tearoff=0)
+    menubar.add_cascade(label="File", menu=file_menu)
+    file_menu.add_command(label="Open...", command=lambda: open_project())
+    file_menu.add_command(label="Save...", command=lambda: save_project())
 
     # Bottom frame: jitter and line weight sliders (pack first so it stays at bottom)
     bottom_frame = tk.Frame(root, padx=8, pady=6)
@@ -160,7 +169,6 @@ def main():
         command=selector_scroll_canvas.xview,
     )
     selector_scroll_canvas.configure(xscrollcommand=selector_h_scrollbar.set)
-    selector_h_scrollbar.pack(side=tk.BOTTOM, fill=tk.X)
     selector_scroll_canvas.pack(side=tk.TOP, fill=tk.X, expand=True)
     selector_buttons_frame = tk.Frame(selector_scroll_canvas)
     selector_scroll_canvas.create_window(
@@ -172,6 +180,20 @@ def main():
         selector_scroll_canvas.configure(
             scrollregion=selector_scroll_canvas.bbox("all")
         )
+        # Show scrollbar only when content is wider than the viewport
+        bbox = selector_scroll_canvas.bbox("all")
+        if bbox:
+            content_width = bbox[2] - bbox[0]
+            viewport_width = selector_scroll_canvas.winfo_width()
+            if content_width > viewport_width:
+                selector_h_scrollbar.pack(side=tk.BOTTOM, fill=tk.X)
+            else:
+                selector_h_scrollbar.pack_forget()
+
+    def on_selector_canvas_configure(event):
+        update_selector_scroll_region()
+
+    selector_scroll_canvas.bind("<Configure>", on_selector_canvas_configure)
 
     selector_radiobuttons: list[ttk.Radiobutton] = []
 
@@ -274,10 +296,11 @@ def main():
             jitter=JITTER_AMOUNT,
             weight=LINE_WEIGHT,
         )
+        data["name"] = f"Canvas {idx + 1}"
         canvases.append(data)
         rb = ttk.Radiobutton(
             selector_buttons_frame,
-            text=f"Canvas {idx + 1}",
+            text=data["name"],
             variable=current_canvas_var,
             value=idx,
             command=raise_current_canvas,
@@ -308,6 +331,160 @@ def main():
             canvases[i]["frame"].tkraise()
             sync_controls_from_canvas()
 
+    def delete_current_canvas():
+        if len(canvases) <= 1:
+            messagebox.showinfo(
+                "Delete canvas",
+                "You must have at least one canvas. Create another canvas first if you want to remove this one.",
+            )
+            return
+        i = current_canvas_var.get()
+        if i < 0 or i >= len(canvases):
+            return
+        data = canvases[i]
+        if not messagebox.askyesno(
+            "Delete canvas",
+            f"Delete \"{data['name']}\" and all its drawings?",
+            icon=messagebox.QUESTION,
+        ):
+            return
+        data = canvases.pop(i)
+        data["frame"].destroy()
+        selector_radiobuttons[i].destroy()
+        selector_radiobuttons.pop(i)
+        for k, rb in enumerate(selector_radiobuttons):
+            rb.configure(value=k)
+        new_index = min(i, len(canvases) - 1)
+        current_canvas_var.set(new_index)
+        raise_current_canvas()
+        update_selector_scroll_region()
+
+    def rename_current_canvas():
+        i = current_canvas_var.get()
+        if i < 0 or i >= len(canvases):
+            return
+        data = canvases[i]
+        current_name = data.get("name", f"Canvas {i + 1}")
+        new_name = simpledialog.askstring(
+            "Rename canvas",
+            "Enter new name for this canvas:",
+            initialvalue=current_name,
+        )
+        if new_name is not None and new_name.strip():
+            data["name"] = new_name.strip()
+            selector_radiobuttons[i].configure(text=new_name.strip())
+            update_selector_scroll_region()
+
+    def clear_all_canvases():
+        """Remove all canvases and their radiobuttons."""
+        while canvases:
+            data = canvases.pop()
+            data["frame"].destroy()
+        while selector_radiobuttons:
+            rb = selector_radiobuttons.pop()
+            rb.destroy()
+
+    def add_canvas_from_loaded(loaded: dict):
+        """Create one canvas from loaded JSON data and draw its lines."""
+        idx = len(canvases)
+        data = make_canvas_data(
+            idx,
+            bg=loaded.get("bg_color", "white"),
+            jitter=float(loaded.get("jitter_amount", JITTER_AMOUNT)),
+            weight=int(loaded.get("line_weight", LINE_WEIGHT)),
+        )
+        data["name"] = loaded.get("name", f"Canvas {idx + 1}")
+        canvases.append(data)
+        rb = ttk.Radiobutton(
+            selector_buttons_frame,
+            text=data["name"],
+            variable=current_canvas_var,
+            value=idx,
+            command=raise_current_canvas,
+        )
+        rb.pack(side=tk.LEFT, padx=(0, 6))
+        selector_radiobuttons.append(rb)
+        c = data["canvas"]
+        for seg in loaded.get("lines_drawn", []):
+            # seg: [x1, y1, x2, y2, color]
+            if len(seg) >= 5:
+                x1, y1, x2, y2, color = seg[0], seg[1], seg[2], seg[3], seg[4]
+                line_id = c.create_line(
+                    x1, y1, x2, y2,
+                    width=data["line_weight"],
+                    fill=color,
+                    capstyle=tk.ROUND,
+                    joinstyle=tk.ROUND,
+                )
+                data["lines_drawn"].append((x1, y1, x2, y2, color))
+                data["current_line_ids"].append(line_id)
+        update_selector_scroll_region()
+        apply_canvas_size()
+
+    def save_project():
+        path = filedialog.asksaveasfilename(
+            defaultextension=".json",
+            filetypes=[("JSON project", "*.json"), ("All files", "*.*")],
+            title="Save project",
+        )
+        if not path:
+            return
+        try:
+            payload = {
+                "version": 1,
+                "canvas_width": int(width_entry_var.get()),
+                "canvas_height": int(height_entry_var.get()),
+                "canvases": [
+                    {
+                        "name": data["name"],
+                        "bg_color": data["bg_color"],
+                        "jitter_amount": data["jitter_amount"],
+                        "line_weight": data["line_weight"],
+                        "lines_drawn": [
+                            [x1, y1, x2, y2, color]
+                            for (x1, y1, x2, y2, color) in data["lines_drawn"]
+                        ],
+                    }
+                    for data in canvases
+                ],
+            }
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            messagebox.showinfo("Save project", "Project saved successfully.")
+        except Exception as e:
+            messagebox.showerror("Save project", f"Could not save project:\n{e}")
+
+    def open_project():
+        path = filedialog.askopenfilename(
+            filetypes=[("JSON project", "*.json"), ("All files", "*.*")],
+            title="Open project",
+        )
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                payload = json.load(f)
+        except Exception as e:
+            messagebox.showerror("Open project", f"Could not open file:\n{e}")
+            return
+        if not isinstance(payload.get("canvases"), list) or len(payload["canvases"]) == 0:
+            messagebox.showerror("Open project", "Invalid or empty project file.")
+            return
+        clear_all_canvases()
+        for loaded in payload["canvases"]:
+            add_canvas_from_loaded(loaded)
+        w = payload.get("canvas_width", CANVAS_WIDTH_DEFAULT)
+        h = payload.get("canvas_height", CANVAS_HEIGHT_DEFAULT)
+        w = max(200, min(2000, int(w)))
+        h = max(200, min(1500, int(h)))
+        width_entry_var.set(str(w))
+        height_entry_var.set(str(h))
+        apply_canvas_size()
+        current_canvas_var.set(0)
+        raise_current_canvas()
+        update_selector_scroll_region()
+        messagebox.showinfo("Open project", "Project loaded successfully.")
+
     # Create initial two canvases
     add_canvas()
     add_canvas()
@@ -317,6 +494,12 @@ def main():
     ttk.Button(selector_frame, text="+", width=3, command=add_canvas).pack(
         side=tk.LEFT, padx=(8, 0)
     )
+    ttk.Button(
+        selector_frame, text="Rename", command=rename_current_canvas
+    ).pack(side=tk.LEFT, padx=(4, 0))
+    ttk.Button(
+        selector_frame, text="Delete canvas", command=delete_current_canvas
+    ).pack(side=tk.LEFT, padx=(4, 0))
 
     width_entry.bind("<Return>", lambda e: apply_canvas_size())
     width_entry.bind("<FocusOut>", lambda e: apply_canvas_size())
