@@ -4,9 +4,11 @@ Window is maximized. Only the canvas is shown. Each line is stored.
 """
 
 import json
+import os
 import random
 import tkinter as tk
 from tkinter import ttk, colorchooser, messagebox, simpledialog, filedialog
+from PIL import Image, ImageTk, ImageDraw
 
 
 # --- Line appearance (change these to adjust drawing) ---
@@ -16,6 +18,9 @@ LINE_FILL_COLOR = "black"
 # --- Draft animation: redraw lines with slight random jitter every N ms ---
 JITTER_INTERVAL_MS = 80
 JITTER_AMOUNT = 1.5  # max pixel offset per coordinate
+
+# --- Export settings ---
+EXPORT_FRAMES_PER_CANVAS = 24
 
 # --- Canvas size (controlled by bottom sliders) ---
 CANVAS_WIDTH_DEFAULT = 800
@@ -34,10 +39,8 @@ def main():
     root.config(menu=menubar)
     file_menu = tk.Menu(menubar, tearoff=0)
     menubar.add_cascade(label="File", menu=file_menu)
-    file_menu.add_command(label="Open...", command=lambda: open_project())
-    file_menu.add_command(label="Save...", command=lambda: save_project())
 
-    # Bottom frame: jitter and line weight sliders (pack first so it stays at bottom)
+    # Bottom frame: jitter, line weight, color, canvas settings, reference image button
     bottom_frame = tk.Frame(root, padx=8, pady=6)
     bottom_frame.pack(side=tk.BOTTOM, fill=tk.X)
     jitter_amount_var = tk.DoubleVar(value=JITTER_AMOUNT)
@@ -143,13 +146,60 @@ def main():
         i = current_canvas_var.get()
         if 0 <= i < len(canvases):
             data = canvases[i]
-            data["canvas"].delete("all")
+            c = data["canvas"]
+            c.delete("all")
             data["lines_drawn"].clear()
             data["current_line_ids"].clear()
+            # Also clear any reference image on this canvas
+            if data.get("ref_image_id") is not None:
+                c.delete(data["ref_image_id"])
+                data["ref_image_id"] = None
+            data["ref_image"] = None
+            data["ref_photo"] = None
+            data["ref_zoom"] = 1.0
+            data["ref_offset"] = [0, 0]
 
     ttk.Button(bottom_frame, text="Clear canvas", command=clear_current_canvas).pack(
         side=tk.LEFT
     )
+
+    def load_reference_image():
+        """Select an image and place it as a transparent reference on the current canvas."""
+        i = current_canvas_var.get()
+        if i < 0 or i >= len(canvases):
+            return
+        path = filedialog.askopenfilename(
+            title="Select reference image",
+            filetypes=[
+                ("Image files", "*.png *.jpg *.jpeg"),
+                ("PNG", "*.png"),
+                ("JPEG", "*.jpg *.jpeg"),
+                ("All files", "*.*"),
+            ],
+        )
+        if not path:
+            return
+        try:
+            img = Image.open(path)
+        except Exception as e:
+            messagebox.showerror("Reference image", f"Could not open image:\n{e}")
+            return
+        # Ensure RGBA and apply fixed transparency so drawing remains visible
+        img = img.convert("RGBA")
+        img.putalpha(128)
+
+        data = canvases[i]
+        data["ref_image"] = img
+        data["ref_zoom"] = 1.0
+        data["ref_offset"] = [0, 0]
+        if "redraw_reference" in data and callable(data["redraw_reference"]):
+            data["redraw_reference"]()
+
+    ttk.Button(
+        bottom_frame,
+        text="Load reference image",
+        command=load_reference_image,
+    ).pack(side=tk.LEFT, padx=(20, 0))
 
     # Canvas selector frame (above bottom bar) with horizontal scroll
     selector_frame = tk.Frame(root, padx=8, pady=4)
@@ -235,6 +285,13 @@ def main():
             "line_weight": weight,
             "lines_drawn": lines_drawn,
             "current_line_ids": current_line_ids,
+            # Reference image state
+            "ref_image": None,        # Original PIL.Image
+            "ref_photo": None,        # ImageTk.PhotoImage currently displayed
+            "ref_zoom": 1.0,          # Current zoom factor
+            "ref_offset": [0, 0],     # [dx, dy] from canvas center
+            "ref_image_id": None,     # Canvas image item id
+            "ref_drag_start": None,   # (mouse_x, mouse_y, start_dx, start_dy)
         }
 
         frame = tk.Frame(
@@ -253,6 +310,56 @@ def main():
         c.pack(fill=tk.BOTH, expand=True)
         data["frame"] = frame
         data["canvas"] = c
+
+        def redraw_reference():
+            """Redraw the reference image on this canvas using current zoom and offset."""
+            img = data.get("ref_image")
+            if img is None:
+                return
+
+            # Scale image according to zoom
+            zoom = max(0.1, min(10.0, float(data.get("ref_zoom", 1.0))))
+            ow, oh = img.size
+            sw = max(1, int(ow * zoom))
+            sh = max(1, int(oh * zoom))
+            scaled = img.resize((sw, sh), Image.LANCZOS)
+
+            photo = ImageTk.PhotoImage(scaled)
+            data["ref_photo"] = photo
+
+            # Place image at canvas center plus offset
+            c.update_idletasks()
+            cw = max(1, c.winfo_width())
+            ch = max(1, c.winfo_height())
+            dx, dy = data.get("ref_offset", [0, 0])
+            x = cw // 2 + int(dx)
+            y = ch // 2 + int(dy)
+
+            if data.get("ref_image_id") is None:
+                # First time: create the canvas image item
+                data["ref_image_id"] = c.create_image(x, y, image=photo)
+            else:
+                # Reuse existing item: update position and image only
+                c.coords(data["ref_image_id"], x, y)
+                c.itemconfigure(data["ref_image_id"], image=photo)
+
+        def move_reference_only():
+            """Move the existing reference image without rescaling or recreating it."""
+            if data.get("ref_image") is None:
+                return
+            if data.get("ref_image_id") is None:
+                # If not yet drawn, fall back to full redraw.
+                redraw_reference()
+                return
+            c.update_idletasks()
+            cw = max(1, c.winfo_width())
+            ch = max(1, c.winfo_height())
+            dx, dy = data.get("ref_offset", [0, 0])
+            x = cw // 2 + int(dx)
+            y = ch // 2 + int(dy)
+            c.coords(data["ref_image_id"], x, y)
+
+        data["redraw_reference"] = redraw_reference
 
         def on_press(ev):
             nonlocal start_x, start_y
@@ -282,9 +389,61 @@ def main():
             start_x = None
             start_y = None
 
+        def on_middle_press(ev):
+            data["ref_drag_start"] = (
+                ev.x,
+                ev.y,
+                data["ref_offset"][0],
+                data["ref_offset"][1],
+            )
+
+        def on_middle_drag(ev):
+            start = data.get("ref_drag_start")
+            if start is None:
+                return
+            sx, sy, ox, oy = start
+            dx = ev.x - sx
+            dy = ev.y - sy
+            data["ref_offset"][0] = ox + dx
+            data["ref_offset"][1] = oy + dy
+            move_reference_only()
+
+        def on_mousewheel(ev):
+            if data.get("ref_image") is None:
+                return
+            delta = getattr(ev, "delta", 0)
+            if delta == 0:
+                return
+            if delta > 0:
+                factor = 1.1
+            else:
+                factor = 1 / 1.1
+            new_zoom = data["ref_zoom"] * factor
+            data["ref_zoom"] = max(0.1, min(10.0, new_zoom))
+            redraw_reference()
+
+        def on_mousewheel_linux(direction):
+            if data.get("ref_image") is None:
+                return
+            if direction > 0:
+                factor = 1.1
+            else:
+                factor = 1 / 1.1
+            new_zoom = data["ref_zoom"] * factor
+            data["ref_zoom"] = max(0.1, min(10.0, new_zoom))
+            redraw_reference()
+
         c.bind("<ButtonPress-1>", lambda e: on_press(e))
         c.bind("<B1-Motion>", lambda e: on_drag(e))
         c.bind("<ButtonRelease-1>", lambda e: on_release(e))
+        # Middle mouse button: drag to move reference image
+        c.bind("<ButtonPress-2>", lambda e: on_middle_press(e))
+        c.bind("<B2-Motion>", lambda e: on_middle_drag(e))
+        # Mouse wheel: zoom reference image
+        c.bind("<MouseWheel>", lambda e: on_mousewheel(e))
+        # Linux-style scroll events
+        c.bind("<Button-4>", lambda e: on_mousewheel_linux(1))
+        c.bind("<Button-5>", lambda e: on_mousewheel_linux(-1))
 
         return data
 
@@ -486,11 +645,96 @@ def main():
         update_selector_scroll_region()
         messagebox.showinfo("Open project", "Project loaded successfully.")
 
+    def export_canvases():
+        """Export each canvas as a jittered GIF into a chosen folder."""
+        if not canvases:
+            messagebox.showinfo("Export canvases", "There are no canvases to export.")
+            return
+
+        target_dir = filedialog.askdirectory(
+            title="Select folder to export GIFs"
+        )
+        if not target_dir:
+            return
+
+        # Determine export size from current canvas settings
+        try:
+            w = int(width_entry_var.get())
+            h = int(height_entry_var.get())
+        except (ValueError, tk.TclError):
+            w, h = CANVAS_WIDTH_DEFAULT, CANVAS_HEIGHT_DEFAULT
+        w = max(200, min(2000, w))
+        h = max(200, min(1500, h))
+
+        exported = 0
+        for idx, data in enumerate(canvases):
+            lines_drawn = data["lines_drawn"]
+            bg_color = data["bg_color"]
+            amount = data["jitter_amount"]
+            weight = int(data["line_weight"])
+
+            frames: list[Image.Image] = []
+            frame_count = max(1, int(EXPORT_FRAMES_PER_CANVAS))
+
+            for _ in range(frame_count):
+                img = Image.new("RGB", (w, h), color=bg_color)
+                draw = ImageDraw.Draw(img)
+                for (x1, y1, x2, y2, color) in lines_drawn:
+                    jx1 = x1 + random.uniform(-amount, amount)
+                    jy1 = y1 + random.uniform(-amount, amount)
+                    jx2 = x2 + random.uniform(-amount, amount)
+                    jy2 = y2 + random.uniform(-amount, amount)
+                    draw.line(
+                        (jx1, jy1, jx2, jy2),
+                        fill=color,
+                        width=max(1, weight),
+                    )
+                frames.append(img)
+
+            if not frames:
+                # No lines: still export a single blank frame
+                img = Image.new("RGB", (w, h), color=bg_color)
+                frames = [img]
+
+            base_name = data.get("name", f"Canvas {idx + 1}")
+            safe_name = "".join(
+                ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in base_name
+            )
+            out_path = os.path.join(target_dir, f"{safe_name}.gif")
+            try:
+                frames[0].save(
+                    out_path,
+                    save_all=True,
+                    append_images=frames[1:],
+                    duration=JITTER_INTERVAL_MS,
+                    loop=0,
+                )
+                exported += 1
+            except Exception as e:
+                messagebox.showerror(
+                    "Export canvases",
+                    f"Could not export '{base_name}' to GIF:\n{e}",
+                )
+
+        if exported:
+            messagebox.showinfo(
+                "Export canvases",
+                f"Exported {exported} GIF file(s) to:\n{target_dir}",
+            )
+
     # Create initial two canvases
     add_canvas()
     add_canvas()
     current_canvas_var.set(0)
     raise_current_canvas()
+
+    # Menu items that depend on nested functions
+    file_menu.add_command(label="Open...", command=lambda: open_project())
+    file_menu.add_command(label="Save...", command=lambda: save_project())
+    file_menu.add_command(
+        label="Export canvases...",
+        command=lambda: export_canvases(),
+    )
 
     ttk.Button(selector_frame, text="+", width=3, command=add_canvas).pack(
         side=tk.LEFT, padx=(8, 0)
