@@ -195,11 +195,32 @@ def main():
         if "redraw_reference" in data and callable(data["redraw_reference"]):
             data["redraw_reference"]()
 
+    def clear_reference_image():
+        """Remove the reference image from the current canvas."""
+        i = current_canvas_var.get()
+        if i < 0 or i >= len(canvases):
+            return
+        data = canvases[i]
+        c = data["canvas"]
+        if data.get("ref_image_id") is not None:
+            c.delete(data["ref_image_id"])
+            data["ref_image_id"] = None
+        data["ref_image"] = None
+        data["ref_photo"] = None
+        data["ref_zoom"] = 1.0
+        data["ref_offset"] = [0, 0]
+
     ttk.Button(
         bottom_frame,
-        text="Load reference image",
+        text="Load ref img",
         command=load_reference_image,
     ).pack(side=tk.LEFT, padx=(20, 0))
+
+    ttk.Button(
+        bottom_frame,
+        text="Clear ref",
+        command=clear_reference_image,
+    ).pack(side=tk.LEFT, padx=(6, 0))
 
     # Canvas selector frame (above bottom bar) with horizontal scroll
     selector_frame = tk.Frame(root, padx=8, pady=4)
