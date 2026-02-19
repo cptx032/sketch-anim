@@ -65,6 +65,17 @@ def main():
         length=120,
     )
     weight_slider.pack(side=tk.LEFT, padx=(0, 20))
+    extra_lines_var = tk.IntVar(value=0)
+    ttk.Label(bottom_frame, text="Extra lines:").pack(side=tk.LEFT, padx=(0, 6))
+    extra_lines_slider = ttk.Scale(
+        bottom_frame,
+        from_=0,
+        to=10,
+        orient=tk.HORIZONTAL,
+        variable=extra_lines_var,
+        length=120,
+    )
+    extra_lines_slider.pack(side=tk.LEFT, padx=(0, 20))
     line_color_var = tk.StringVar(value=LINE_FILL_COLOR)
 
     def choose_color():
@@ -306,6 +317,7 @@ def main():
             "line_weight": weight,
             "lines_drawn": lines_drawn,
             "current_line_ids": current_line_ids,
+            "extra_lines": 0,
             # Reference image state
             "ref_image": None,        # Original PIL.Image
             "ref_photo": None,        # ImageTk.PhotoImage currently displayed
@@ -392,16 +404,38 @@ def main():
             if start_x is None or start_y is None:
                 return
             color = line_color_var.get()
-            segment = (start_x, start_y, ev.x, ev.y, color)
-            line_id = c.create_line(
+            # Base line
+            base_segment = (start_x, start_y, ev.x, ev.y, color)
+            base_id = c.create_line(
                 start_x, start_y, ev.x, ev.y,
                 width=data["line_weight"],
                 fill=color,
                 capstyle=tk.ROUND,
                 joinstyle=tk.ROUND,
             )
-            lines_drawn.append(segment)
-            current_line_ids.append(line_id)
+            lines_drawn.append(base_segment)
+            current_line_ids.append(base_id)
+
+            # Extra jittered copies for stronger effect
+            extra = max(0, int(data.get("extra_lines", 0)))
+            if extra > 0:
+                amount = data["jitter_amount"]
+                for _ in range(extra):
+                    jx1 = start_x + random.uniform(-amount, amount)
+                    jy1 = start_y + random.uniform(-amount, amount)
+                    jx2 = ev.x + random.uniform(-amount, amount)
+                    jy2 = ev.y + random.uniform(-amount, amount)
+                    seg = (jx1, jy1, jx2, jy2, color)
+                    lid = c.create_line(
+                        jx1, jy1, jx2, jy2,
+                        width=data["line_weight"],
+                        fill=color,
+                        capstyle=tk.ROUND,
+                        joinstyle=tk.ROUND,
+                    )
+                    lines_drawn.append(seg)
+                    current_line_ids.append(lid)
+
             start_x = ev.x
             start_y = ev.y
 
@@ -503,6 +537,7 @@ def main():
             data = canvases[i]
             line_weight_var.set(data["line_weight"])
             jitter_amount_var.set(data["jitter_amount"])
+            extra_lines_var.set(int(data.get("extra_lines", 0)))
             canvas_bg_var.set(data["bg_color"])
             canvas_bg_swatch["bg"] = data["bg_color"]
 
@@ -785,8 +820,17 @@ def main():
             except (ValueError, tk.TclError):
                 pass
 
+    def _write_extra_lines_to_canvas(*a):
+        i = current_canvas_var.get()
+        if 0 <= i < len(canvases):
+            try:
+                canvases[i]["extra_lines"] = int(extra_lines_var.get())
+            except (ValueError, tk.TclError):
+                pass
+
     jitter_amount_var.trace_add("write", _write_jitter_to_canvas)
     line_weight_var.trace_add("write", _write_weight_to_canvas)
+    extra_lines_var.trace_add("write", _write_extra_lines_to_canvas)
 
     def apply_jitter():
         i = current_canvas_var.get()
