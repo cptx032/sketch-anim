@@ -39,8 +39,10 @@ def main():
     root.config(menu=menubar)
     file_menu = tk.Menu(menubar, tearoff=0)
     menubar.add_cascade(label="File", menu=file_menu)
+    image_menu = tk.Menu(menubar, tearoff=0)
+    menubar.add_cascade(label="Image", menu=image_menu)
 
-    # Bottom frame: jitter, line weight, color, canvas settings, reference image button
+    # Bottom frame: jitter, line weight, extra lines, color, canvas settings
     bottom_frame = tk.Frame(root, padx=8, pady=6)
     bottom_frame.pack(side=tk.BOTTOM, fill=tk.X)
     jitter_amount_var = tk.DoubleVar(value=JITTER_AMOUNT)
@@ -220,18 +222,6 @@ def main():
         data["ref_photo"] = None
         data["ref_zoom"] = 1.0
         data["ref_offset"] = [0, 0]
-
-    ttk.Button(
-        bottom_frame,
-        text="Load ref img",
-        command=load_reference_image,
-    ).pack(side=tk.LEFT, padx=(20, 0))
-
-    ttk.Button(
-        bottom_frame,
-        text="Clear ref",
-        command=clear_reference_image,
-    ).pack(side=tk.LEFT, padx=(6, 0))
 
     # Canvas selector frame (above bottom bar) with horizontal scroll
     selector_frame = tk.Frame(root, padx=8, pady=4)
@@ -790,6 +780,14 @@ def main():
     file_menu.add_command(
         label="Export canvases...",
         command=lambda: export_canvases(),
+    )
+    image_menu.add_command(
+        label="Load reference image...",
+        command=lambda: load_reference_image(),
+    )
+    image_menu.add_command(
+        label="Clear reference image",
+        command=lambda: clear_reference_image(),
     )
 
     ttk.Button(selector_frame, text="+", width=3, command=add_canvas).pack(
