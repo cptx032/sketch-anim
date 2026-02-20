@@ -565,6 +565,50 @@ def main():
         raise_current_canvas()
         update_selector_scroll_region()
 
+    def _reorder_selector_buttons():
+        """Repack radiobuttons in current list order and update their value/rename bindings."""
+        for rb in selector_radiobuttons:
+            rb.pack_forget()
+        for k, rb in enumerate(selector_radiobuttons):
+            rb.configure(value=k)
+            rb.pack(side=tk.LEFT, padx=(0, 6))
+            rb.bind("<Double-1>", lambda e, idx=k: rename_canvas_at_index(idx))
+        update_selector_scroll_region()
+
+    def move_canvas_left():
+        """Move the current canvas one position left in the list; first wraps to last."""
+        n = len(canvases)
+        if n <= 1:
+            return
+        i = current_canvas_var.get()
+        if i < 0 or i >= n:
+            return
+        new_index = (i - 1 + n) % n
+        data = canvases.pop(i)
+        rb = selector_radiobuttons.pop(i)
+        canvases.insert(new_index, data)
+        selector_radiobuttons.insert(new_index, rb)
+        _reorder_selector_buttons()
+        current_canvas_var.set(new_index)
+        raise_current_canvas()
+
+    def move_canvas_right():
+        """Move the current canvas one position right in the list; last wraps to first."""
+        n = len(canvases)
+        if n <= 1:
+            return
+        i = current_canvas_var.get()
+        if i < 0 or i >= n:
+            return
+        new_index = (i + 1) % n
+        data = canvases.pop(i)
+        rb = selector_radiobuttons.pop(i)
+        canvases.insert(new_index, data)
+        selector_radiobuttons.insert(new_index, rb)
+        _reorder_selector_buttons()
+        current_canvas_var.set(new_index)
+        raise_current_canvas()
+
     def rename_canvas_at_index(i: int):
         if i < 0 or i >= len(canvases):
             return
@@ -796,6 +840,12 @@ def main():
     ttk.Button(
         selector_frame, text="Delete canvas", command=delete_current_canvas
     ).pack(side=tk.LEFT, padx=(4, 0))
+    ttk.Button(selector_frame, text="<", width=3, command=move_canvas_left).pack(
+        side=tk.LEFT, padx=(4, 0)
+    )
+    ttk.Button(selector_frame, text=">", width=3, command=move_canvas_right).pack(
+        side=tk.LEFT, padx=(2, 0)
+    )
 
     width_entry.bind("<Return>", lambda e: apply_canvas_size())
     width_entry.bind("<FocusOut>", lambda e: apply_canvas_size())
