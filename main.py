@@ -880,6 +880,31 @@ def main():
         side=tk.LEFT, padx=(2, 0)
     )
 
+    def undo_last_stroke(event: tk.Event | None = None):
+        """Remove the last stroke from the current canvas (Ctrl+Z)."""
+        i = current_canvas_var.get()
+        if i < 0 or i >= len(canvases):
+            return
+        data = canvases[i]
+        lines_drawn = data["lines_drawn"]
+        if not lines_drawn:
+            return
+        # Remove last stored stroke
+        lines_drawn.pop()
+        c = data["canvas"]
+        # Clear any in-progress stroke
+        if data.get("current_stroke_id") is not None:
+            c.delete(data["current_stroke_id"])
+            data["current_stroke_id"] = None
+            data["current_stroke_points"] = []
+        # Clear current jittered lines; next jitter cycle will redraw from updated strokes
+        for line_id in list(data["current_line_ids"]):
+            c.delete(line_id)
+        data["current_line_ids"].clear()
+
+    # Global keybinding for undo
+    root.bind_all("<Control-z>", undo_last_stroke)
+
     width_entry.bind("<Return>", lambda e: apply_canvas_size())
     width_entry.bind("<FocusOut>", lambda e: apply_canvas_size())
     height_entry.bind("<Return>", lambda e: apply_canvas_size())
