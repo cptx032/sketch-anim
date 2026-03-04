@@ -161,7 +161,9 @@ def main():
             data = canvases[i]
             c = data["canvas"]
             c.delete("all")
-            data["lines_drawn"].clear()
+            # Clear all layers' lines
+            for layer in data.get("layers", []):
+                layer["lines"].clear()
             data["current_line_ids"].clear()
             # Also clear any reference image on this canvas
             if data.get("ref_image_id") is not None:
@@ -273,7 +275,7 @@ def main():
     main_frame = tk.Frame(root)
     main_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-    # List of canvases: each is {"frame", "canvas", "lines_drawn", "current_line_ids"}
+    # List of canvases: each is {"frame", "canvas", "layers", "current_line_ids"}
     canvases: list[dict] = []
     start_x: int | None = None
     start_y: int | None = None
@@ -298,18 +300,23 @@ def main():
         jitter: float = JITTER_AMOUNT,
         weight: int = LINE_WEIGHT,
     ):
-        """Create one canvas and its data; bind drawing to this canvas.
+        """Create one canvas and its data; bind drawing to this canvas."""
 
-        lines_drawn stores strokes as:
-        {"points": [x0, y0, x1, y1, ...], "color": "#rrggbb"}.
-        """
-        lines_drawn: list[dict] = []
+        # Each canvas has layers; each layer has its own list of strokes.
+        # A stroke is {"points": [x0, y0, x1, y1, ...], "color": "#rrggbb"}.
+        layers: list[dict] = [
+            {
+                "name": "Layer 1",
+                "lines": [],
+            }
+        ]
         current_line_ids: list[int] = []
         data = {
             "bg_color": bg,
             "jitter_amount": jitter,
             "line_weight": weight,
-            "lines_drawn": lines_drawn,
+            "layers": layers,
+            "current_layer": 0,
             "current_line_ids": current_line_ids,
             "extra_lines": 0,
             # Reference image state
@@ -321,6 +328,7 @@ def main():
             "ref_drag_start": None,   # (mouse_x, mouse_y, start_dx, start_dy)
             "current_stroke_points": [],  # points for stroke being drawn
             "current_stroke_id": None,    # canvas item id for stroke being drawn
+            "layer_listbox": None,        # tk.Listbox widget for this canvas' layers
         }
 
         frame = tk.Frame(
@@ -331,14 +339,124 @@ def main():
         frame.pack_propagate(False)
         frame.place(relx=0.5, rely=0.5, anchor=tk.CENTER)
 
+        # Left-side panel for layer list
+        layer_panel = tk.Frame(frame, width=160)
+        layer_panel.pack(side=tk.LEFT, fill=tk.Y)
+        layer_panel.pack_propagate(False)
+
+        layer_listbox = tk.Listbox(
+            layer_panel,
+            height=8,
+            exportselection=False,
+        )
+        layer_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 4), pady=4)
+
+        layer_button_frame = tk.Frame(layer_panel)
+        layer_button_frame.pack(side=tk.LEFT, fill=tk.Y, pady=4)
+
+        # Container for the drawing canvas on the right
+        canvas_container = tk.Frame(frame)
+        canvas_container.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
         c = tk.Canvas(
-            frame,
+            canvas_container,
             bg=data["bg_color"],
             highlightthickness=0,
         )
         c.pack(fill=tk.BOTH, expand=True)
+
         data["frame"] = frame
         data["canvas"] = c
+        data["layer_listbox"] = layer_listbox
+
+        def get_current_layer() -> dict:
+            idx = data.get("current_layer", 0)
+            if idx < 0 or idx >= len(data["layers"]):
+                idx = 0
+                data["current_layer"] = 0
+            return data["layers"][idx]
+
+        def refresh_layer_listbox():
+            """Refresh the listbox items from data['layers']."""
+            layer_listbox.delete(0, tk.END)
+            for layer in data["layers"]:
+                layer_listbox.insert(tk.END, layer["name"])
+            idx = data.get("current_layer", 0)
+            if 0 <= idx < len(data["layers"]):
+                layer_listbox.select_clear(0, tk.END)
+                layer_listbox.select_set(idx)
+                layer_listbox.activate(idx)
+
+        def on_layer_select(event):
+            sel = layer_listbox.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            if 0 <= idx < len(data["layers"]):
+                data["current_layer"] = idx
+                refresh_layer_listbox()
+
+        def add_layer():
+            """Add a new empty layer above existing ones."""
+            new_index = len(data["layers"])
+            layer = {
+                "name": f"Layer {new_index + 1}",
+                "lines": [],
+            }
+            data["layers"].append(layer)
+            data["current_layer"] = new_index
+            refresh_layer_listbox()
+
+        def remove_layer():
+            """Remove the currently selected layer (if more than one)."""
+            if len(data["layers"]) <= 1:
+                messagebox.showinfo(
+                    "Remove layer",
+                    "You must have at least one layer.",
+                )
+                return
+            sel = layer_listbox.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            if idx < 0 or idx >= len(data["layers"]):
+                return
+            data["layers"].pop(idx)
+            # Adjust current layer index
+            if data["current_layer"] >= len(data["layers"]):
+                data["current_layer"] = len(data["layers"]) - 1
+            refresh_layer_listbox()
+
+        def rename_selected_layer(event=None):
+            sel = layer_listbox.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            if idx < 0 or idx >= len(data["layers"]):
+                return
+            current_name = data["layers"][idx]["name"]
+            new_name = simpledialog.askstring(
+                "Rename layer",
+                "Enter new name for this layer:",
+                initialvalue=current_name,
+            )
+            if new_name and new_name.strip():
+                data["layers"][idx]["name"] = new_name.strip()
+                refresh_layer_listbox()
+
+        # Wire up layer panel widgets
+        layer_listbox.bind("<<ListboxSelect>>", on_layer_select)
+        layer_listbox.bind("<Double-1>", rename_selected_layer)
+
+        ttk.Button(layer_button_frame, text="+", width=3, command=add_layer).pack(
+            side=tk.TOP, pady=(0, 4)
+        )
+        ttk.Button(layer_button_frame, text="-", width=3, command=remove_layer).pack(
+            side=tk.TOP
+        )
+
+        # Initial layer list state
+        refresh_layer_listbox()
 
         def redraw_reference():
             """Redraw the reference image on this canvas using current zoom and offset."""
@@ -433,7 +551,9 @@ def main():
                     "points": list(data["current_stroke_points"]),
                     "color": color,
                 }
-                lines_drawn.append(stroke)
+                # Append to the currently selected layer
+                current_layer = get_current_layer()
+                current_layer["lines"].append(stroke)
                 # hand the visible stroke over to jitter management
                 if data.get("current_stroke_id") is not None:
                     current_line_ids.append(data["current_stroke_id"])
@@ -663,31 +783,91 @@ def main():
         rb.bind("<Double-1>", lambda e, idx=idx: rename_canvas_at_index(idx))
         selector_radiobuttons.append(rb)
         c = data["canvas"]
-        for seg in loaded.get("lines_drawn", []):
-            # Support both old format [x1, y1, x2, y2, color]
-            # and new format {"points": [...], "color": ...}
-            pts: list[int] | list[float]
-            color: str
-            if isinstance(seg, dict) and "points" in seg and "color" in seg:
-                pts = list(seg["points"])
-                color = seg["color"]
-            elif isinstance(seg, list) and len(seg) >= 5:
-                x1, y1, x2, y2, color = seg[0], seg[1], seg[2], seg[3], seg[4]
-                pts = [x1, y1, x2, y2]
-            else:
-                continue
-            if len(pts) < 4:
-                continue
-            line_id = c.create_line(
-                *pts,
-                width=data["line_weight"],
-                fill=color,
-                capstyle=tk.ROUND,
-                joinstyle=tk.ROUND,
-                smooth=True,
-            )
-            data["lines_drawn"].append({"points": pts, "color": color})
-            data["current_line_ids"].append(line_id)
+
+        # New format: layers with named line lists
+        if "layers" in loaded:
+            data["layers"].clear()
+            for layer_idx, layer_data in enumerate(loaded["layers"]):
+                layer_name = layer_data.get("name", f"Layer {layer_idx + 1}")
+                layer_lines: list[dict] = []
+                for seg in layer_data.get("lines", []):
+                    pts: list[int] | list[float]
+                    color: str
+                    if isinstance(seg, dict) and "points" in seg and "color" in seg:
+                        pts = list(seg["points"])
+                        color = seg["color"]
+                    elif isinstance(seg, list) and len(seg) >= 5:
+                        x1, y1, x2, y2, color = (
+                            seg[0],
+                            seg[1],
+                            seg[2],
+                            seg[3],
+                            seg[4],
+                        )
+                        pts = [x1, y1, x2, y2]
+                    else:
+                        continue
+                    if len(pts) < 4:
+                        continue
+                    line_id = c.create_line(
+                        *pts,
+                        width=data["line_weight"],
+                        fill=color,
+                        capstyle=tk.ROUND,
+                        joinstyle=tk.ROUND,
+                        smooth=True,
+                    )
+                    layer_lines.append({"points": pts, "color": color})
+                    data["current_line_ids"].append(line_id)
+                data["layers"].append({"name": layer_name, "lines": layer_lines})
+            data["current_layer"] = 0
+        else:
+            # Backward-compatible: single implicit layer from flat lines_drawn
+            single_layer_lines: list[dict] = []
+            for seg in loaded.get("lines_drawn", []):
+                # Support both old format [x1, y1, x2, y2, color]
+                # and new format {"points": [...], "color": ...}
+                pts: list[int] | list[float]
+                color: str
+                if isinstance(seg, dict) and "points" in seg and "color" in seg:
+                    pts = list(seg["points"])
+                    color = seg["color"]
+                elif isinstance(seg, list) and len(seg) >= 5:
+                    x1, y1, x2, y2, color = seg[0], seg[1], seg[2], seg[3], seg[4]
+                    pts = [x1, y1, x2, y2]
+                else:
+                    continue
+                if len(pts) < 4:
+                    continue
+                line_id = c.create_line(
+                    *pts,
+                    width=data["line_weight"],
+                    fill=color,
+                    capstyle=tk.ROUND,
+                    joinstyle=tk.ROUND,
+                    smooth=True,
+                )
+                single_layer_lines.append({"points": pts, "color": color})
+                data["current_line_ids"].append(line_id)
+            # Replace default single empty layer with populated one
+            data["layers"] = [
+                {
+                    "name": "Layer 1",
+                    "lines": single_layer_lines,
+                }
+            ]
+            data["current_layer"] = 0
+
+        # Refresh this canvas' layer list UI
+        lb = data.get("layer_listbox")
+        if isinstance(lb, tk.Listbox):
+            lb.delete(0, tk.END)
+            for layer in data["layers"]:
+                lb.insert(tk.END, layer["name"])
+            if data["layers"]:
+                lb.select_set(0)
+                lb.activate(0)
+
         update_selector_scroll_region()
         apply_canvas_size()
 
@@ -710,12 +890,18 @@ def main():
                         "bg_color": data["bg_color"],
                         "jitter_amount": data["jitter_amount"],
                         "line_weight": data["line_weight"],
-                        "lines_drawn": [
+                        "layers": [
                             {
-                                "points": stroke["points"],
-                                "color": stroke["color"],
+                                "name": layer["name"],
+                                "lines": [
+                                    {
+                                        "points": stroke["points"],
+                                        "color": stroke["color"],
+                                    }
+                                    for stroke in layer["lines"]
+                                ],
                             }
-                            for stroke in data["lines_drawn"]
+                            for layer in data.get("layers", [])
                         ],
                     }
                     for data in canvases
@@ -781,7 +967,7 @@ def main():
 
         exported = 0
         for idx, data in enumerate(canvases):
-            lines_drawn = data["lines_drawn"]
+            layers = data.get("layers", [])
             bg_color = data["bg_color"]
             amount = data["jitter_amount"]
             weight = int(data["line_weight"])
@@ -794,24 +980,26 @@ def main():
             for _ in range(frame_count):
                 img = Image.new("RGB", (w, h), color=bg_color)
                 draw = ImageDraw.Draw(img)
-                for stroke in lines_drawn:
-                    pts = stroke.get("points", [])
-                    color = stroke.get("color")
-                    if not pts or color is None:
-                        continue
-                    for i in range(0, len(pts) - 2, 2):
-                        x1, y1 = pts[i], pts[i + 1]
-                        x2, y2 = pts[i + 2], pts[i + 3]
-                        for _ in range(count):
-                            jx1 = x1 + random.uniform(-amount, amount)
-                            jy1 = y1 + random.uniform(-amount, amount)
-                            jx2 = x2 + random.uniform(-amount, amount)
-                            jy2 = y2 + random.uniform(-amount, amount)
-                            draw.line(
-                                (jx1, jy1, jx2, jy2),
-                                fill=color,
-                                width=max(1, weight),
-                            )
+                # Draw in layer order so higher layers appear on top
+                for layer in layers:
+                    for stroke in layer.get("lines", []):
+                        pts = stroke.get("points", [])
+                        color = stroke.get("color")
+                        if not pts or color is None:
+                            continue
+                        for i in range(0, len(pts) - 2, 2):
+                            x1, y1 = pts[i], pts[i + 1]
+                            x2, y2 = pts[i + 2], pts[i + 3]
+                            for _ in range(count):
+                                jx1 = x1 + random.uniform(-amount, amount)
+                                jy1 = y1 + random.uniform(-amount, amount)
+                                jx2 = x2 + random.uniform(-amount, amount)
+                                jy2 = y2 + random.uniform(-amount, amount)
+                                draw.line(
+                                    (jx1, jy1, jx2, jy2),
+                                    fill=color,
+                                    width=max(1, weight),
+                                )
                 frames.append(img)
 
             if not frames:
@@ -886,11 +1074,18 @@ def main():
         if i < 0 or i >= len(canvases):
             return
         data = canvases[i]
-        lines_drawn = data["lines_drawn"]
-        if not lines_drawn:
+        # Work on the currently selected layer only
+        layers = data.get("layers", [])
+        if not layers:
+            return
+        current_idx = data.get("current_layer", 0)
+        if current_idx < 0 or current_idx >= len(layers):
+            return
+        lines = layers[current_idx]["lines"]
+        if not lines:
             return
         # Remove last stored stroke
-        lines_drawn.pop()
+        lines.pop()
         c = data["canvas"]
         # Clear any in-progress stroke
         if data.get("current_stroke_id") is not None:
@@ -945,7 +1140,7 @@ def main():
             return
         data = canvases[i]
         c = data["canvas"]
-        lines_drawn = data["lines_drawn"]
+        layers = data.get("layers", [])
         current_line_ids = data["current_line_ids"]
         for line_id in current_line_ids:
             c.delete(line_id)
@@ -954,28 +1149,30 @@ def main():
         weight = data["line_weight"]
         extra = max(0, int(data.get("extra_lines", 0)))
         count = 1 + extra
-        for stroke in lines_drawn:
-            pts = stroke.get("points", [])
-            color = stroke.get("color")
-            if not pts or color is None:
-                continue
-            # walk consecutive point pairs
-            for i in range(0, len(pts) - 2, 2):
-                x1, y1 = pts[i], pts[i + 1]
-                x2, y2 = pts[i + 2], pts[i + 3]
-                for _ in range(count):
-                    jx1 = x1 + random.uniform(-amount, amount)
-                    jy1 = y1 + random.uniform(-amount, amount)
-                    jx2 = x2 + random.uniform(-amount, amount)
-                    jy2 = y2 + random.uniform(-amount, amount)
-                    line_id = c.create_line(
-                        jx1, jy1, jx2, jy2,
-                        width=weight,
-                        fill=color,
-                        capstyle=tk.ROUND,
-                        joinstyle=tk.ROUND,
-                    )
-                    current_line_ids.append(line_id)
+        # Draw strokes in layer order so higher layers appear on top
+        for layer in layers:
+            for stroke in layer.get("lines", []):
+                pts = stroke.get("points", [])
+                color = stroke.get("color")
+                if not pts or color is None:
+                    continue
+                # walk consecutive point pairs
+                for i in range(0, len(pts) - 2, 2):
+                    x1, y1 = pts[i], pts[i + 1]
+                    x2, y2 = pts[i + 2], pts[i + 3]
+                    for _ in range(count):
+                        jx1 = x1 + random.uniform(-amount, amount)
+                        jy1 = y1 + random.uniform(-amount, amount)
+                        jx2 = x2 + random.uniform(-amount, amount)
+                        jy2 = y2 + random.uniform(-amount, amount)
+                        line_id = c.create_line(
+                            jx1, jy1, jx2, jy2,
+                            width=weight,
+                            fill=color,
+                            capstyle=tk.ROUND,
+                            joinstyle=tk.ROUND,
+                        )
+                        current_line_ids.append(line_id)
         root.after(JITTER_INTERVAL_MS, apply_jitter)
 
     root.after(JITTER_INTERVAL_MS, apply_jitter)
