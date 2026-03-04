@@ -344,15 +344,22 @@ def main():
         layer_panel.pack(side=tk.LEFT, fill=tk.Y)
         layer_panel.pack_propagate(False)
 
+        # Header row above the listbox for layer controls
+        layer_header_frame = tk.Frame(layer_panel)
+        layer_header_frame.pack(side=tk.TOP, fill=tk.X, pady=(4, 0))
+
         layer_listbox = tk.Listbox(
             layer_panel,
             height=8,
             exportselection=False,
         )
-        layer_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 4), pady=4)
-
-        layer_button_frame = tk.Frame(layer_panel)
-        layer_button_frame.pack(side=tk.LEFT, fill=tk.Y, pady=4)
+        layer_listbox.pack(
+            side=tk.TOP,
+            fill=tk.BOTH,
+            expand=True,
+            padx=4,
+            pady=(2, 4),
+        )
 
         # Container for the drawing canvas on the right
         canvas_container = tk.Frame(frame)
@@ -448,11 +455,11 @@ def main():
         layer_listbox.bind("<<ListboxSelect>>", on_layer_select)
         layer_listbox.bind("<Double-1>", rename_selected_layer)
 
-        ttk.Button(layer_button_frame, text="+", width=3, command=add_layer).pack(
-            side=tk.TOP, pady=(0, 4)
+        ttk.Button(layer_header_frame, text="+", width=3, command=add_layer).pack(
+            side=tk.LEFT, padx=(0, 2)
         )
-        ttk.Button(layer_button_frame, text="-", width=3, command=remove_layer).pack(
-            side=tk.TOP
+        ttk.Button(layer_header_frame, text="-", width=3, command=remove_layer).pack(
+            side=tk.LEFT
         )
 
         # Initial layer list state
