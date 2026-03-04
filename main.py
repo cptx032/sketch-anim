@@ -394,37 +394,16 @@ def main():
             if start_x is None or start_y is None:
                 return
             color = line_color_var.get()
-            # Base line
-            base_segment = (start_x, start_y, ev.x, ev.y, color)
-            base_id = c.create_line(
+            segment = (start_x, start_y, ev.x, ev.y, color)
+            line_id = c.create_line(
                 start_x, start_y, ev.x, ev.y,
                 width=data["line_weight"],
                 fill=color,
                 capstyle=tk.ROUND,
                 joinstyle=tk.ROUND,
             )
-            lines_drawn.append(base_segment)
-            current_line_ids.append(base_id)
-
-            # Extra jittered copies for stronger effect
-            extra = max(0, int(data.get("extra_lines", 0)))
-            if extra > 0:
-                amount = data["jitter_amount"]
-                for _ in range(extra):
-                    jx1 = start_x + random.uniform(-amount, amount)
-                    jy1 = start_y + random.uniform(-amount, amount)
-                    jx2 = ev.x + random.uniform(-amount, amount)
-                    jy2 = ev.y + random.uniform(-amount, amount)
-                    seg = (jx1, jy1, jx2, jy2, color)
-                    lid = c.create_line(
-                        jx1, jy1, jx2, jy2,
-                        width=data["line_weight"],
-                        fill=color,
-                        capstyle=tk.ROUND,
-                        joinstyle=tk.ROUND,
-                    )
-                    lines_drawn.append(seg)
-                    current_line_ids.append(lid)
+            lines_drawn.append(segment)
+            current_line_ids.append(line_id)
 
             start_x = ev.x
             start_y = ev.y
@@ -762,6 +741,8 @@ def main():
             bg_color = data["bg_color"]
             amount = data["jitter_amount"]
             weight = int(data["line_weight"])
+            extra = max(0, int(data.get("extra_lines", 0)))
+            count = 1 + extra
 
             frames: list[Image.Image] = []
             frame_count = max(1, int(EXPORT_FRAMES_PER_CANVAS))
@@ -770,15 +751,16 @@ def main():
                 img = Image.new("RGB", (w, h), color=bg_color)
                 draw = ImageDraw.Draw(img)
                 for (x1, y1, x2, y2, color) in lines_drawn:
-                    jx1 = x1 + random.uniform(-amount, amount)
-                    jy1 = y1 + random.uniform(-amount, amount)
-                    jx2 = x2 + random.uniform(-amount, amount)
-                    jy2 = y2 + random.uniform(-amount, amount)
-                    draw.line(
-                        (jx1, jy1, jx2, jy2),
-                        fill=color,
-                        width=max(1, weight),
-                    )
+                    for _ in range(count):
+                        jx1 = x1 + random.uniform(-amount, amount)
+                        jy1 = y1 + random.uniform(-amount, amount)
+                        jx2 = x2 + random.uniform(-amount, amount)
+                        jy2 = y2 + random.uniform(-amount, amount)
+                        draw.line(
+                            (jx1, jy1, jx2, jy2),
+                            fill=color,
+                            width=max(1, weight),
+                        )
                 frames.append(img)
 
             if not frames:
@@ -894,19 +876,22 @@ def main():
         current_line_ids.clear()
         amount = data["jitter_amount"]
         weight = data["line_weight"]
+        extra = max(0, int(data.get("extra_lines", 0)))
+        count = 1 + extra
         for (x1, y1, x2, y2, color) in lines_drawn:
-            jx1 = x1 + random.uniform(-amount, amount)
-            jy1 = y1 + random.uniform(-amount, amount)
-            jx2 = x2 + random.uniform(-amount, amount)
-            jy2 = y2 + random.uniform(-amount, amount)
-            line_id = c.create_line(
-                jx1, jy1, jx2, jy2,
-                width=weight,
-                fill=color,
-                capstyle=tk.ROUND,
-                joinstyle=tk.ROUND,
-            )
-            current_line_ids.append(line_id)
+            for _ in range(count):
+                jx1 = x1 + random.uniform(-amount, amount)
+                jy1 = y1 + random.uniform(-amount, amount)
+                jx2 = x2 + random.uniform(-amount, amount)
+                jy2 = y2 + random.uniform(-amount, amount)
+                line_id = c.create_line(
+                    jx1, jy1, jx2, jy2,
+                    width=weight,
+                    fill=color,
+                    capstyle=tk.ROUND,
+                    joinstyle=tk.ROUND,
+                )
+                current_line_ids.append(line_id)
         root.after(JITTER_INTERVAL_MS, apply_jitter)
 
     root.after(JITTER_INTERVAL_MS, apply_jitter)
