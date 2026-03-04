@@ -298,8 +298,12 @@ def main():
         jitter: float = JITTER_AMOUNT,
         weight: int = LINE_WEIGHT,
     ):
-        """Create one canvas and its data; bind drawing to this canvas."""
-        lines_drawn: list[tuple[int, int, int, int, str]] = []
+        """Create one canvas and its data; bind drawing to this canvas.
+
+        lines_drawn stores strokes as:
+        {"points": [x0, y0, x1, y1, ...], "color": "#rrggbb"}.
+        """
+        lines_drawn: list[dict] = []
         current_line_ids: list[int] = []
         data = {
             "bg_color": bg,
@@ -315,6 +319,8 @@ def main():
             "ref_offset": [0, 0],     # [dx, dy] from canvas center
             "ref_image_id": None,     # Canvas image item id
             "ref_drag_start": None,   # (mouse_x, mouse_y, start_dx, start_dy)
+            "current_stroke_points": [],  # points for stroke being drawn
+            "current_stroke_id": None,    # canvas item id for stroke being drawn
         }
 
         frame = tk.Frame(
@@ -388,28 +394,51 @@ def main():
             nonlocal start_x, start_y
             start_x = ev.x
             start_y = ev.y
+            # start a new stroke
+            data["current_stroke_points"] = [ev.x, ev.y]
+            # remove any temporary stroke line
+            if data.get("current_stroke_id") is not None:
+                c.delete(data["current_stroke_id"])
+                data["current_stroke_id"] = None
 
         def on_drag(ev):
             nonlocal start_x, start_y
             if start_x is None or start_y is None:
                 return
             color = line_color_var.get()
-            segment = (start_x, start_y, ev.x, ev.y, color)
+            pts = data["current_stroke_points"]
+            pts.extend([ev.x, ev.y])
+            # redraw the temporary stroke as a single polyline
+            if data.get("current_stroke_id") is not None:
+                c.delete(data["current_stroke_id"])
             line_id = c.create_line(
-                start_x, start_y, ev.x, ev.y,
+                *pts,
                 width=data["line_weight"],
                 fill=color,
                 capstyle=tk.ROUND,
                 joinstyle=tk.ROUND,
+                smooth=True,
             )
-            lines_drawn.append(segment)
-            current_line_ids.append(line_id)
+            data["current_stroke_id"] = line_id
 
             start_x = ev.x
             start_y = ev.y
 
         def on_release(ev):
             nonlocal start_x, start_y
+            # finalize stroke: store as a single entry using all points
+            if data.get("current_stroke_points"):
+                color = line_color_var.get()
+                stroke = {
+                    "points": list(data["current_stroke_points"]),
+                    "color": color,
+                }
+                lines_drawn.append(stroke)
+                # hand the visible stroke over to jitter management
+                if data.get("current_stroke_id") is not None:
+                    current_line_ids.append(data["current_stroke_id"])
+                data["current_stroke_points"] = []
+                data["current_stroke_id"] = None
             start_x = None
             start_y = None
 
@@ -635,18 +664,30 @@ def main():
         selector_radiobuttons.append(rb)
         c = data["canvas"]
         for seg in loaded.get("lines_drawn", []):
-            # seg: [x1, y1, x2, y2, color]
-            if len(seg) >= 5:
+            # Support both old format [x1, y1, x2, y2, color]
+            # and new format {"points": [...], "color": ...}
+            pts: list[int] | list[float]
+            color: str
+            if isinstance(seg, dict) and "points" in seg and "color" in seg:
+                pts = list(seg["points"])
+                color = seg["color"]
+            elif isinstance(seg, list) and len(seg) >= 5:
                 x1, y1, x2, y2, color = seg[0], seg[1], seg[2], seg[3], seg[4]
-                line_id = c.create_line(
-                    x1, y1, x2, y2,
-                    width=data["line_weight"],
-                    fill=color,
-                    capstyle=tk.ROUND,
-                    joinstyle=tk.ROUND,
-                )
-                data["lines_drawn"].append((x1, y1, x2, y2, color))
-                data["current_line_ids"].append(line_id)
+                pts = [x1, y1, x2, y2]
+            else:
+                continue
+            if len(pts) < 4:
+                continue
+            line_id = c.create_line(
+                *pts,
+                width=data["line_weight"],
+                fill=color,
+                capstyle=tk.ROUND,
+                joinstyle=tk.ROUND,
+                smooth=True,
+            )
+            data["lines_drawn"].append({"points": pts, "color": color})
+            data["current_line_ids"].append(line_id)
         update_selector_scroll_region()
         apply_canvas_size()
 
@@ -670,8 +711,11 @@ def main():
                         "jitter_amount": data["jitter_amount"],
                         "line_weight": data["line_weight"],
                         "lines_drawn": [
-                            [x1, y1, x2, y2, color]
-                            for (x1, y1, x2, y2, color) in data["lines_drawn"]
+                            {
+                                "points": stroke["points"],
+                                "color": stroke["color"],
+                            }
+                            for stroke in data["lines_drawn"]
                         ],
                     }
                     for data in canvases
@@ -750,17 +794,24 @@ def main():
             for _ in range(frame_count):
                 img = Image.new("RGB", (w, h), color=bg_color)
                 draw = ImageDraw.Draw(img)
-                for (x1, y1, x2, y2, color) in lines_drawn:
-                    for _ in range(count):
-                        jx1 = x1 + random.uniform(-amount, amount)
-                        jy1 = y1 + random.uniform(-amount, amount)
-                        jx2 = x2 + random.uniform(-amount, amount)
-                        jy2 = y2 + random.uniform(-amount, amount)
-                        draw.line(
-                            (jx1, jy1, jx2, jy2),
-                            fill=color,
-                            width=max(1, weight),
-                        )
+                for stroke in lines_drawn:
+                    pts = stroke.get("points", [])
+                    color = stroke.get("color")
+                    if not pts or color is None:
+                        continue
+                    for i in range(0, len(pts) - 2, 2):
+                        x1, y1 = pts[i], pts[i + 1]
+                        x2, y2 = pts[i + 2], pts[i + 3]
+                        for _ in range(count):
+                            jx1 = x1 + random.uniform(-amount, amount)
+                            jy1 = y1 + random.uniform(-amount, amount)
+                            jx2 = x2 + random.uniform(-amount, amount)
+                            jy2 = y2 + random.uniform(-amount, amount)
+                            draw.line(
+                                (jx1, jy1, jx2, jy2),
+                                fill=color,
+                                width=max(1, weight),
+                            )
                 frames.append(img)
 
             if not frames:
@@ -878,20 +929,28 @@ def main():
         weight = data["line_weight"]
         extra = max(0, int(data.get("extra_lines", 0)))
         count = 1 + extra
-        for (x1, y1, x2, y2, color) in lines_drawn:
-            for _ in range(count):
-                jx1 = x1 + random.uniform(-amount, amount)
-                jy1 = y1 + random.uniform(-amount, amount)
-                jx2 = x2 + random.uniform(-amount, amount)
-                jy2 = y2 + random.uniform(-amount, amount)
-                line_id = c.create_line(
-                    jx1, jy1, jx2, jy2,
-                    width=weight,
-                    fill=color,
-                    capstyle=tk.ROUND,
-                    joinstyle=tk.ROUND,
-                )
-                current_line_ids.append(line_id)
+        for stroke in lines_drawn:
+            pts = stroke.get("points", [])
+            color = stroke.get("color")
+            if not pts or color is None:
+                continue
+            # walk consecutive point pairs
+            for i in range(0, len(pts) - 2, 2):
+                x1, y1 = pts[i], pts[i + 1]
+                x2, y2 = pts[i + 2], pts[i + 3]
+                for _ in range(count):
+                    jx1 = x1 + random.uniform(-amount, amount)
+                    jy1 = y1 + random.uniform(-amount, amount)
+                    jx2 = x2 + random.uniform(-amount, amount)
+                    jy2 = y2 + random.uniform(-amount, amount)
+                    line_id = c.create_line(
+                        jx1, jy1, jx2, jy2,
+                        width=weight,
+                        fill=color,
+                        capstyle=tk.ROUND,
+                        joinstyle=tk.ROUND,
+                    )
+                    current_line_ids.append(line_id)
         root.after(JITTER_INTERVAL_MS, apply_jitter)
 
     root.after(JITTER_INTERVAL_MS, apply_jitter)
