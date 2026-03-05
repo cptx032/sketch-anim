@@ -279,6 +279,8 @@ def main():
         for data in canvases:
             data["frame"]["width"] = w
             data["frame"]["height"] = h
+            # Also update the drawing canvas size so it matches the configured canvas size
+            data["canvas"].config(width=w, height=h)
         width_entry_var.set(str(w))
         height_entry_var.set(str(h))
 
@@ -356,8 +358,11 @@ def main():
             canvas_container,
             bg=data["bg_color"],
             highlightthickness=0,
+            width=CANVAS_WIDTH_DEFAULT,
+            height=CANVAS_HEIGHT_DEFAULT,
         )
-        c.pack(fill=tk.BOTH, expand=True)
+        # Do not let the canvas auto-expand; its size is controlled by the width/height entries
+        c.pack()
 
         data["frame"] = frame
         data["canvas"] = c
