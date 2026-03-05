@@ -41,6 +41,8 @@ def main():
     menubar.add_cascade(label="File", menu=file_menu)
     image_menu = tk.Menu(menubar, tearoff=0)
     menubar.add_cascade(label="Image", menu=image_menu)
+    canvas_menu = tk.Menu(menubar, tearoff=0)
+    menubar.add_cascade(label="Canvas", menu=canvas_menu)
 
     # Bottom frame: jitter, line weight, extra lines, color, canvas settings
     bottom_frame = tk.Frame(root, padx=8, pady=6)
@@ -225,60 +227,46 @@ def main():
         data["ref_zoom"] = 1.0
         data["ref_offset"] = [0, 0]
 
-    # Canvas selector frame (above bottom bar) with horizontal scroll
-    selector_frame = tk.Frame(root, padx=8, pady=4)
-    selector_frame.pack(side=tk.BOTTOM, fill=tk.X)
+    # Current canvas index
     current_canvas_var = tk.IntVar(value=0)
-    ttk.Label(selector_frame, text="Canvas:").pack(side=tk.LEFT, padx=(0, 8))
-    selector_scroll_container = tk.Frame(selector_frame)
-    selector_scroll_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
-    selector_scroll_canvas = tk.Canvas(
-        selector_scroll_container,
-        highlightthickness=0,
-        height=32,
-    )
-    selector_h_scrollbar = ttk.Scrollbar(
-        selector_scroll_container,
-        orient=tk.HORIZONTAL,
-        command=selector_scroll_canvas.xview,
-    )
-    selector_scroll_canvas.configure(xscrollcommand=selector_h_scrollbar.set)
-    selector_scroll_canvas.pack(side=tk.TOP, fill=tk.X, expand=True)
-    selector_buttons_frame = tk.Frame(selector_scroll_canvas)
-    selector_scroll_canvas.create_window(
-        0, 0, window=selector_buttons_frame, anchor=tk.NW
-    )
 
-    def update_selector_scroll_region():
-        selector_scroll_canvas.update_idletasks()
-        selector_scroll_canvas.configure(
-            scrollregion=selector_scroll_canvas.bbox("all")
-        )
-        # Show scrollbar only when content is wider than the viewport
-        bbox = selector_scroll_canvas.bbox("all")
-        if bbox:
-            content_width = bbox[2] - bbox[0]
-            viewport_width = selector_scroll_canvas.winfo_width()
-            if content_width > viewport_width:
-                selector_h_scrollbar.pack(side=tk.BOTTOM, fill=tk.X)
-            else:
-                selector_h_scrollbar.pack_forget()
-
-    def on_selector_canvas_configure(event):
-        update_selector_scroll_region()
-
-    selector_scroll_canvas.bind("<Configure>", on_selector_canvas_configure)
-
-    selector_radiobuttons: list[ttk.Radiobutton] = []
-
-    # Main area: fills space above selector and bottom bar
+    # Main area: fills space above bottom bar
     main_frame = tk.Frame(root)
     main_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+    # Notebook for canvases (tabs)
+    canvas_notebook = ttk.Notebook(main_frame)
+    canvas_notebook.pack(fill=tk.BOTH, expand=True)
+
+    # Special "+" tab to add new canvases
+    plus_tab_frame = tk.Frame(canvas_notebook)
 
     # List of canvases: each is {"frame", "canvas", "layers", "current_line_ids"}
     canvases: list[dict] = []
     start_x: int | None = None
     start_y: int | None = None
+
+    def _ensure_plus_tab():
+        """Make sure there is a '+' tab as the last tab."""
+        tabs = canvas_notebook.tabs()
+        # Check if plus_tab_frame is already a tab
+        if str(plus_tab_frame) in tabs:
+            # Move it to the end if needed
+            if tabs and tabs[-1] != str(plus_tab_frame):
+                canvas_notebook.forget(plus_tab_frame)
+                canvas_notebook.add(plus_tab_frame, text="+")
+        else:
+            canvas_notebook.add(plus_tab_frame, text="+")
+
+    def _rebuild_notebook_tabs():
+        """Rebuild notebook tabs to match canvases list, keeping '+' tab at the end."""
+        # Remove all tabs first
+        for tab_id in canvas_notebook.tabs():
+            canvas_notebook.forget(tab_id)
+        # Re-add each canvas frame as a tab in order
+        for idx, data in enumerate(canvases):
+            canvas_notebook.add(data["frame"], text=data.get("name", f"Canvas {idx + 1}"))
+        _ensure_plus_tab()
 
     def apply_canvas_size():
         try:
@@ -332,12 +320,11 @@ def main():
         }
 
         frame = tk.Frame(
-            main_frame,
+            canvas_notebook,
             width=CANVAS_WIDTH_DEFAULT,
             height=CANVAS_HEIGHT_DEFAULT,
         )
         frame.pack_propagate(False)
-        frame.place(relx=0.5, rely=0.5, anchor=tk.CENTER)
 
         # Left-side panel for layer list
         layer_panel = tk.Frame(frame, width=160)
@@ -628,6 +615,7 @@ def main():
         return data
 
     def add_canvas():
+        """Create a new canvas and corresponding tab."""
         idx = len(canvases)
         data = make_canvas_data(
             idx,
@@ -637,23 +625,10 @@ def main():
         )
         data["name"] = f"Canvas {idx + 1}"
         canvases.append(data)
-        rb = ttk.Radiobutton(
-            selector_buttons_frame,
-            text=data["name"],
-            variable=current_canvas_var,
-            value=idx,
-            command=raise_current_canvas,
-        )
-        rb.pack(side=tk.LEFT, padx=(0, 6))
-        rb.bind("<Double-1>", lambda e, idx=idx: rename_canvas_at_index(idx))
-        selector_radiobuttons.append(rb)
-        update_selector_scroll_region()
         apply_canvas_size()
-        if idx == 0:
-            data["frame"].tkraise()
-        else:
-            data["frame"].tkraise()
-            current_canvas_var.set(idx)
+        _rebuild_notebook_tabs()
+        current_canvas_var.set(idx)
+        raise_current_canvas()
 
     def sync_controls_from_canvas():
         """Update UI controls (jitter, weight, canvas BG) from the current canvas."""
@@ -669,7 +644,14 @@ def main():
     def raise_current_canvas():
         i = current_canvas_var.get()
         if 0 <= i < len(canvases):
-            canvases[i]["frame"].tkraise()
+            frame = canvases[i]["frame"]
+            # Select the corresponding tab
+            try:
+                canvas_notebook.select(frame)
+            except tk.TclError:
+                # If frame is not yet a tab, rebuild tabs
+                _rebuild_notebook_tabs()
+                canvas_notebook.select(frame)
             sync_controls_from_canvas()
 
     def delete_current_canvas():
@@ -690,25 +672,16 @@ def main():
         ):
             return
         data = canvases.pop(i)
+        # Remove the tab for this canvas
+        try:
+            canvas_notebook.forget(data["frame"])
+        except tk.TclError:
+            pass
         data["frame"].destroy()
-        selector_radiobuttons[i].destroy()
-        selector_radiobuttons.pop(i)
-        for k, rb in enumerate(selector_radiobuttons):
-            rb.configure(value=k)
         new_index = min(i, len(canvases) - 1)
         current_canvas_var.set(new_index)
+        _rebuild_notebook_tabs()
         raise_current_canvas()
-        update_selector_scroll_region()
-
-    def _reorder_selector_buttons():
-        """Repack radiobuttons in current list order and update their value/rename bindings."""
-        for rb in selector_radiobuttons:
-            rb.pack_forget()
-        for k, rb in enumerate(selector_radiobuttons):
-            rb.configure(value=k)
-            rb.pack(side=tk.LEFT, padx=(0, 6))
-            rb.bind("<Double-1>", lambda e, idx=k: rename_canvas_at_index(idx))
-        update_selector_scroll_region()
 
     def move_canvas_left():
         """Move the current canvas one position left in the list; first wraps to last."""
@@ -720,10 +693,8 @@ def main():
             return
         new_index = (i - 1 + n) % n
         data = canvases.pop(i)
-        rb = selector_radiobuttons.pop(i)
         canvases.insert(new_index, data)
-        selector_radiobuttons.insert(new_index, rb)
-        _reorder_selector_buttons()
+        _rebuild_notebook_tabs()
         current_canvas_var.set(new_index)
         raise_current_canvas()
 
@@ -737,10 +708,8 @@ def main():
             return
         new_index = (i + 1) % n
         data = canvases.pop(i)
-        rb = selector_radiobuttons.pop(i)
         canvases.insert(new_index, data)
-        selector_radiobuttons.insert(new_index, rb)
-        _reorder_selector_buttons()
+        _rebuild_notebook_tabs()
         current_canvas_var.set(new_index)
         raise_current_canvas()
 
@@ -756,17 +725,21 @@ def main():
         )
         if new_name is not None and new_name.strip():
             data["name"] = new_name.strip()
-            selector_radiobuttons[i].configure(text=new_name.strip())
-            update_selector_scroll_region()
+            # Update tab text for this canvas
+            try:
+                canvas_notebook.tab(data["frame"], text=new_name.strip())
+            except tk.TclError:
+                pass
 
     def clear_all_canvases():
-        """Remove all canvases and their radiobuttons."""
+        """Remove all canvases and their tabs."""
         while canvases:
             data = canvases.pop()
+            try:
+                canvas_notebook.forget(data["frame"])
+            except tk.TclError:
+                pass
             data["frame"].destroy()
-        while selector_radiobuttons:
-            rb = selector_radiobuttons.pop()
-            rb.destroy()
 
     def add_canvas_from_loaded(loaded: dict):
         """Create one canvas from loaded JSON data and draw its lines."""
@@ -779,16 +752,6 @@ def main():
         )
         data["name"] = loaded.get("name", f"Canvas {idx + 1}")
         canvases.append(data)
-        rb = ttk.Radiobutton(
-            selector_buttons_frame,
-            text=data["name"],
-            variable=current_canvas_var,
-            value=idx,
-            command=raise_current_canvas,
-        )
-        rb.pack(side=tk.LEFT, padx=(0, 6))
-        rb.bind("<Double-1>", lambda e, idx=idx: rename_canvas_at_index(idx))
-        selector_radiobuttons.append(rb)
         c = data["canvas"]
 
         # New format: layers with named line lists
@@ -875,8 +838,8 @@ def main():
                 lb.select_set(0)
                 lb.activate(0)
 
-        update_selector_scroll_region()
         apply_canvas_size()
+        _rebuild_notebook_tabs()
 
     def save_project():
         path = filedialog.asksaveasfilename(
@@ -947,8 +910,8 @@ def main():
         height_entry_var.set(str(h))
         apply_canvas_size()
         current_canvas_var.set(0)
+        _rebuild_notebook_tabs()
         raise_current_canvas()
-        update_selector_scroll_region()
         messagebox.showinfo("Open project", "Project loaded successfully.")
 
     def export_canvases():
@@ -1040,10 +1003,11 @@ def main():
                 f"Exported {exported} GIF file(s) to:\n{target_dir}",
             )
 
-    # Create initial two canvases
+    # Create initial two canvases and initial tabs
     add_canvas()
     add_canvas()
     current_canvas_var.set(0)
+    _rebuild_notebook_tabs()
     raise_current_canvas()
 
     # Menu items that depend on nested functions
@@ -1061,18 +1025,17 @@ def main():
         label="Clear reference image",
         command=lambda: clear_reference_image(),
     )
-
-    ttk.Button(selector_frame, text="+", width=3, command=add_canvas).pack(
-        side=tk.LEFT, padx=(8, 0)
+    canvas_menu.add_command(
+        label="Delete current canvas",
+        command=lambda: delete_current_canvas(),
     )
-    ttk.Button(
-        selector_frame, text="Delete canvas", command=delete_current_canvas
-    ).pack(side=tk.LEFT, padx=(4, 0))
-    ttk.Button(selector_frame, text="<", width=3, command=move_canvas_left).pack(
-        side=tk.LEFT, padx=(4, 0)
+    canvas_menu.add_command(
+        label="Move current canvas to the left",
+        command=lambda: move_canvas_left(),
     )
-    ttk.Button(selector_frame, text=">", width=3, command=move_canvas_right).pack(
-        side=tk.LEFT, padx=(2, 0)
+    canvas_menu.add_command(
+        label="Move current canvas to the right",
+        command=lambda: move_canvas_right(),
     )
 
     def undo_last_stroke(event: tk.Event | None = None):
@@ -1106,6 +1069,27 @@ def main():
 
     # Global keybinding for undo
     root.bind_all("<Control-z>", undo_last_stroke)
+
+    def on_notebook_tab_changed(event):
+        """Handle switching tabs; clicking '+' creates a new canvas."""
+        selected_id = canvas_notebook.select()
+        if not selected_id:
+            return
+        # If '+' tab selected, create a new canvas and move selection there
+        if selected_id == str(plus_tab_frame):
+            add_canvas()
+            return
+        # Otherwise, update current_canvas_var based on tab index
+        try:
+            idx = canvas_notebook.index(selected_id)
+        except tk.TclError:
+            return
+        # Last tab is '+', canvases occupy the first len(canvases) tabs
+        if idx < len(canvases):
+            current_canvas_var.set(idx)
+            sync_controls_from_canvas()
+
+    canvas_notebook.bind("<<NotebookTabChanged>>", on_notebook_tab_changed)
 
     width_entry.bind("<Return>", lambda e: apply_canvas_size())
     width_entry.bind("<FocusOut>", lambda e: apply_canvas_size())
