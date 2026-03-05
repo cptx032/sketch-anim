@@ -44,6 +44,49 @@ def main():
     canvas_menu = tk.Menu(menubar, tearoff=0)
     menubar.add_cascade(label="Canvas", menu=canvas_menu)
 
+    # Tool frame: drawing tool selection (pencil / circles)
+    tool_frame = tk.Frame(root, padx=8, pady=4)
+    tool_frame.pack(side=tk.BOTTOM, fill=tk.X)
+
+    tool_var = tk.StringVar(value="pencil")
+    ttk.Label(tool_frame, text="Tool:").pack(side=tk.LEFT, padx=(0, 6))
+    ttk.Radiobutton(
+        tool_frame,
+        text="Pencil",
+        variable=tool_var,
+        value="pencil",
+    ).pack(side=tk.LEFT, padx=(0, 6))
+    ttk.Radiobutton(
+        tool_frame,
+        text="Circles",
+        variable=tool_var,
+        value="circles",
+    ).pack(side=tk.LEFT, padx=(0, 20))
+
+    circle_size_var = tk.IntVar(value=10)
+    ttk.Label(tool_frame, text="Circle size:").pack(side=tk.LEFT, padx=(0, 6))
+    circle_size_slider = ttk.Scale(
+        tool_frame,
+        from_=2,
+        to=80,
+        orient=tk.HORIZONTAL,
+        variable=circle_size_var,
+        length=120,
+    )
+    circle_size_slider.pack(side=tk.LEFT, padx=(0, 20))
+
+    circle_count_var = tk.IntVar(value=5)
+    ttk.Label(tool_frame, text="Circle count:").pack(side=tk.LEFT, padx=(0, 6))
+    circle_count_slider = ttk.Scale(
+        tool_frame,
+        from_=1,
+        to=50,
+        orient=tk.HORIZONTAL,
+        variable=circle_count_var,
+        length=120,
+    )
+    circle_count_slider.pack(side=tk.LEFT, padx=(0, 20))
+
     # Bottom frame: jitter, line weight, extra lines, color, canvas settings
     bottom_frame = tk.Frame(root, padx=8, pady=6)
     bottom_frame.pack(side=tk.BOTTOM, fill=tk.X)
@@ -511,8 +554,11 @@ def main():
             nonlocal start_x, start_y
             start_x = ev.x
             start_y = ev.y
-            # start a new stroke
-            data["current_stroke_points"] = [ev.x, ev.y]
+            # start a new stroke (for pencil)
+            if tool_var.get() == "pencil":
+                data["current_stroke_points"] = [ev.x, ev.y]
+            else:
+                data["current_stroke_points"] = []
             # remove any temporary stroke line
             if data.get("current_stroke_id") is not None:
                 c.delete(data["current_stroke_id"])
@@ -523,41 +569,75 @@ def main():
             if start_x is None or start_y is None:
                 return
             color = line_color_var.get()
-            pts = data["current_stroke_points"]
-            pts.extend([ev.x, ev.y])
-            # redraw the temporary stroke as a single polyline
-            if data.get("current_stroke_id") is not None:
-                c.delete(data["current_stroke_id"])
-            line_id = c.create_line(
-                *pts,
-                width=data["line_weight"],
-                fill=color,
-                capstyle=tk.ROUND,
-                joinstyle=tk.ROUND,
-                smooth=True,
-            )
-            data["current_stroke_id"] = line_id
+            tool = tool_var.get()
+
+            if tool == "pencil":
+                # Freehand stroke as a polyline
+                pts = data["current_stroke_points"]
+                pts.extend([ev.x, ev.y])
+                # redraw the temporary stroke as a single polyline
+                if data.get("current_stroke_id") is not None:
+                    c.delete(data["current_stroke_id"])
+                line_id = c.create_line(
+                    *pts,
+                    width=data["line_weight"],
+                    fill=color,
+                    capstyle=tk.ROUND,
+                    joinstyle=tk.ROUND,
+                    smooth=True,
+                )
+                data["current_stroke_id"] = line_id
+            else:
+                # Circles tool: draw many filled circles around the cursor
+                current_layer = get_current_layer()
+                radius = max(1, int(circle_size_var.get()))
+                count = max(1, int(circle_count_var.get()))
+                amount = data["jitter_amount"]
+                for _ in range(count):
+                    cx = ev.x + random.uniform(-amount, amount)
+                    cy = ev.y + random.uniform(-amount, amount)
+                    circle_shape = {
+                        "kind": "circle",
+                        "x": cx,
+                        "y": cy,
+                        "r": radius,
+                        "color": color,
+                    }
+                    current_layer["lines"].append(circle_shape)
+                    circle_id = c.create_oval(
+                        cx - radius,
+                        cy - radius,
+                        cx + radius,
+                        cy + radius,
+                        outline="",
+                        fill=color,
+                    )
+                    current_line_ids.append(circle_id)
 
             start_x = ev.x
             start_y = ev.y
 
         def on_release(ev):
             nonlocal start_x, start_y
-            # finalize stroke: store as a single entry using all points
-            if data.get("current_stroke_points"):
-                color = line_color_var.get()
-                stroke = {
-                    "points": list(data["current_stroke_points"]),
-                    "color": color,
-                }
-                # Append to the currently selected layer
-                current_layer = get_current_layer()
-                current_layer["lines"].append(stroke)
-                # hand the visible stroke over to jitter management
-                if data.get("current_stroke_id") is not None:
-                    current_line_ids.append(data["current_stroke_id"])
-                data["current_stroke_points"] = []
-                data["current_stroke_id"] = None
+            tool = tool_var.get()
+            if tool == "pencil":
+                # finalize stroke: store as a single entry using all points
+                if data.get("current_stroke_points"):
+                    color = line_color_var.get()
+                    stroke = {
+                        "kind": "stroke",
+                        "points": list(data["current_stroke_points"]),
+                        "color": color,
+                    }
+                    # Append to the currently selected layer
+                    current_layer = get_current_layer()
+                    current_layer["lines"].append(stroke)
+                    # hand the visible stroke over to jitter management
+                    if data.get("current_stroke_id") is not None:
+                        current_line_ids.append(data["current_stroke_id"])
+                    data["current_stroke_points"] = []
+                    data["current_stroke_id"] = None
+            # For circles tool, shapes are already added on drag
             start_x = None
             start_y = None
 
@@ -766,6 +846,19 @@ def main():
                 layer_name = layer_data.get("name", f"Layer {layer_idx + 1}")
                 layer_lines: list[dict] = []
                 for seg in layer_data.get("lines", []):
+                    # Circle shapes
+                    if isinstance(seg, dict) and seg.get("kind") == "circle":
+                        cx = seg["x"]
+                        cy = seg["y"]
+                        r = seg["r"]
+                        color = seg["color"]
+                        circle_id = c.create_oval(
+                            cx - r, cy - r, cx + r, cy + r,
+                            outline="", fill=color,
+                        )
+                        layer_lines.append({"kind": "circle", "x": cx, "y": cy, "r": r, "color": color})
+                        data["current_line_ids"].append(circle_id)
+                        continue
                     pts: list[int] | list[float]
                     color: str
                     if isinstance(seg, dict) and "points" in seg and "color" in seg:
@@ -792,7 +885,7 @@ def main():
                         joinstyle=tk.ROUND,
                         smooth=True,
                     )
-                    layer_lines.append({"points": pts, "color": color})
+                    layer_lines.append({"kind": "stroke", "points": pts, "color": color})
                     data["current_line_ids"].append(line_id)
                 data["layers"].append({"name": layer_name, "lines": layer_lines})
             data["current_layer"] = 0
@@ -822,7 +915,7 @@ def main():
                     joinstyle=tk.ROUND,
                     smooth=True,
                 )
-                single_layer_lines.append({"points": pts, "color": color})
+                single_layer_lines.append({"kind": "stroke", "points": pts, "color": color})
                 data["current_line_ids"].append(line_id)
             # Replace default single empty layer with populated one
             data["layers"] = [
@@ -869,11 +962,21 @@ def main():
                             {
                                 "name": layer["name"],
                                 "lines": [
-                                    {
-                                        "points": stroke["points"],
-                                        "color": stroke["color"],
-                                    }
-                                    for stroke in layer["lines"]
+                                    (
+                                        {
+                                            "kind": "circle",
+                                            "x": item["x"],
+                                            "y": item["y"],
+                                            "r": item["r"],
+                                            "color": item["color"],
+                                        }
+                                        if item.get("kind") == "circle"
+                                        else {
+                                            "points": item["points"],
+                                            "color": item["color"],
+                                        }
+                                    )
+                                    for item in layer["lines"]
                                 ],
                             }
                             for layer in data.get("layers", [])
@@ -957,10 +1060,25 @@ def main():
                 draw = ImageDraw.Draw(img)
                 # Draw in layer order so higher layers appear on top
                 for layer in layers:
-                    for stroke in layer.get("lines", []):
-                        pts = stroke.get("points", [])
-                        color = stroke.get("color")
-                        if not pts or color is None:
+                    for item in layer.get("lines", []):
+                        color = item.get("color")
+                        if color is None:
+                            continue
+
+                        # Handle circle shapes
+                        if item.get("kind") == "circle":
+                            cx = item["x"] + random.uniform(-amount, amount)
+                            cy = item["y"] + random.uniform(-amount, amount)
+                            r = item["r"]
+                            draw.ellipse(
+                                (cx - r, cy - r, cx + r, cy + r),
+                                fill=color,
+                            )
+                            continue
+
+                        # Handle line strokes
+                        pts = item.get("points", [])
+                        if not pts:
                             continue
                         for i in range(0, len(pts) - 2, 2):
                             x1, y1 = pts[i], pts[i + 1]
@@ -1147,10 +1265,26 @@ def main():
         count = 1 + extra
         # Draw strokes in layer order so higher layers appear on top
         for layer in layers:
-            for stroke in layer.get("lines", []):
-                pts = stroke.get("points", [])
-                color = stroke.get("color")
-                if not pts or color is None:
+            for item in layer.get("lines", []):
+                color = item.get("color")
+                if color is None:
+                    continue
+
+                # Handle circle shapes
+                if item.get("kind") == "circle":
+                    cx = item["x"] + random.uniform(-amount, amount)
+                    cy = item["y"] + random.uniform(-amount, amount)
+                    r = item["r"]
+                    oval_id = c.create_oval(
+                        cx - r, cy - r, cx + r, cy + r,
+                        outline="", fill=color,
+                    )
+                    current_line_ids.append(oval_id)
+                    continue
+
+                # Handle line strokes
+                pts = item.get("points", [])
+                if not pts:
                     continue
                 # walk consecutive point pairs
                 for i in range(0, len(pts) - 2, 2):
