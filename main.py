@@ -372,7 +372,7 @@ def main():
         frame.pack_propagate(False)
 
         # Left-side panel for layer list
-        layer_panel = tk.Frame(frame, width=160)
+        layer_panel = tk.Frame(frame, width=220)
         layer_panel.pack(side=tk.LEFT, fill=tk.Y)
         layer_panel.pack_propagate(False)
 
@@ -490,10 +490,36 @@ def main():
         layer_listbox.bind("<<ListboxSelect>>", on_layer_select)
         layer_listbox.bind("<Double-1>", rename_selected_layer)
 
-        ttk.Button(layer_header_frame, text="+", width=3, command=add_layer).pack(
+        def move_layer_up():
+            """Move the current layer one position up (toward the end = drawn on top)."""
+            idx = data.get("current_layer", 0)
+            if idx < 0 or idx >= len(data["layers"]) - 1:
+                return
+            layers = data["layers"]
+            layers[idx], layers[idx + 1] = layers[idx + 1], layers[idx]
+            data["current_layer"] = idx + 1
+            refresh_layer_listbox()
+
+        def move_layer_down():
+            """Move the current layer one position down (toward the beginning = drawn below)."""
+            idx = data.get("current_layer", 0)
+            if idx <= 0 or idx >= len(data["layers"]):
+                return
+            layers = data["layers"]
+            layers[idx], layers[idx - 1] = layers[idx - 1], layers[idx]
+            data["current_layer"] = idx - 1
+            refresh_layer_listbox()
+
+        ttk.Button(layer_header_frame, text="+", width=1, command=add_layer).pack(
             side=tk.LEFT, padx=(0, 2)
         )
-        ttk.Button(layer_header_frame, text="-", width=3, command=remove_layer).pack(
+        ttk.Button(layer_header_frame, text="-", width=1, command=remove_layer).pack(
+            side=tk.LEFT, padx=(0, 2)
+        )
+        ttk.Button(layer_header_frame, text="↓", width=1, command=move_layer_up).pack(
+            side=tk.LEFT, padx=(0, 2)
+        )
+        ttk.Button(layer_header_frame, text="↑", width=1, command=move_layer_down).pack(
             side=tk.LEFT
         )
 
